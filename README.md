@@ -2,16 +2,7 @@
 
 A URL shortening service built with **Java 21, Spring Boot 3, MySQL and Redis**. Users register, log in with JWT authentication, create short links, list their own links and delete them. Redirects are served from a Redis cache, and link creation is rate limited per IP.
 
-**Live demo:** https://url-shortener-app-n9px.onrender.com  
-**API docs (Swagger UI):** https://url-shortener-app-n9px.onrender.com/swagger-ui.html
-
-> ### ⏳ About the live demo (please read)
-> The demo runs entirely on **free-tier hosting** (Render web service, free managed Redis and a free hosted MySQL). Free services are put to sleep after about 15 minutes without traffic.
->
-> - **The first request after a pause can take 30–90 seconds** while the service wakes up, the JVM starts and the database and Redis connections are re-established. The page may look blank or stuck during this time. Please wait and refresh once.
-> - After the service is awake, requests are fast again until it goes idle.
-> - Free Redis and MySQL tiers also have limited memory, connections and storage, so heavy use may be slow or refused.
-> - This is a limitation of the free plans, not of the application. Running the project locally with Docker (see below) starts in a few seconds.
+> **Status:** not currently hosted. Run it locally with Docker in a few minutes (see [Running Locally](#running-locally)). Interactive API docs are available at `/swagger-ui.html` once the app is running.
 
 ---
 
@@ -57,7 +48,6 @@ A URL shortening service built with **Java 21, Spring Boot 3, MySQL and Redis**.
 | API docs | springdoc-openapi (Swagger UI) |
 | Testing | JUnit 5, Mockito, Spring Boot Test, MockMvc, H2 (tests only) |
 | Build / packaging | Maven (wrapper included), Docker, Docker Compose |
-| Hosting (demo) | Render (free tier), hosted MySQL, hosted Redis |
 
 ## Architecture
 
@@ -81,7 +71,7 @@ UrlService
 
 **How a short code is created**
 1. The URL is inserted with a temporary unique placeholder to obtain the auto-increment id.
-2. The final code is `Base62(100000 + id)` (for example id 3 becomes `q0X`), saved in the same transaction.
+2. The final code is `Base62(100000 + id)` (for example id 1 becomes `q0V` and id 3 becomes `q0X`), saved in the same transaction.
 3. If the same user submits the same URL again, the existing code is returned.
 
 **Why the MySQL columns are case-sensitive.** MySQL's default collation is case-insensitive, which would make `q1a` and `q1A` collide on the unique index and would treat `https://x.com/Doc` and `https://x.com/doc` as the same URL. `src/main/resources/schema-mysql.sql` switches `short_code` and `long_url` to binary collations after Hibernate creates the tables. It runs automatically with the `local`, `docker` and `prod` profiles.
@@ -110,13 +100,13 @@ TOKEN=$(curl -s -X POST localhost:8080/auth/login -H "Content-Type: application/
   -d '{"email":"jane@example.com","password":"secret123"}' \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['data']['token'])")
 
-# shorten a URL
+# shorten a URL (the first link on a fresh database gets the code q0V)
 curl -X POST localhost:8080/api/shorten -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOKEN" -d '{"longUrl":"https://example.com"}'
-# -> {"success":true,"message":"Short URL created successfully","data":{"shortUrl":"http://localhost:8080/q0U","longUrl":"https://example.com"}}
+# -> {"success":true,"message":"Short URL created successfully","data":{"shortUrl":"http://localhost:8080/q0V","longUrl":"https://example.com"}}
 
 # follow the short link
-curl -i localhost:8080/q0U          # HTTP/1.1 302, Location: https://example.com
+curl -i localhost:8080/q0V          # HTTP/1.1 302, Location: https://example.com
 ```
 
 **Status codes:** `200` success · `400` validation error · `401` missing, invalid or expired token, or wrong credentials · `404` unknown code or URL not owned by the caller · `409` email already registered · `429` rate limit exceeded.
@@ -165,7 +155,7 @@ Starts MySQL, Redis and the app together using the `docker` profile.
 | `APP_BASE_URL` | docker, prod | Public URL used to build short links |
 | `PORT` | optional | HTTP port, default 8080 |
 
-No secrets are committed. Production values come from environment variables only.
+No secrets are committed. The `docker` and `prod` profiles read their values from environment variables; the values in `docker-compose.yml` and the `local` profile are development-only.
 
 ## Testing
 
@@ -177,10 +167,10 @@ No secrets are committed. Production values come from environment variables only
 
 - **Unit tests (JUnit 5 + Mockito):** `UrlService`, `AuthService`, `JwtService`, rate limiter, Base62 encoder and request validation.
 - **Controller tests (MockMvc + mocked services):** auth, URL management and redirect endpoints, including 400, 401, 404, 409 and 429 responses.
-- **Cache test:** verifies that repeated lookups hit the database once, that deleting a link evicts it, and that misses are not cached.
+- **Cache test:** verifies that repeated lookups hit the database once, that deleting a link evicts it, and that misses are not cached. It uses an in-memory cache manager as a stand-in for Redis.
 - **End-to-end flow test:** register, login, shorten, redirect, list, delete, and the redirect afterwards returning 404, through the real Spring context and security filter chain on in-memory H2.
 
-> Tests run on H2, not MySQL, so MySQL-specific behavior (such as the collation described above) is verified manually. Testcontainers would be the next step.
+> Tests run on H2, not MySQL or Redis, so MySQL-specific behavior (such as the collation described above) and real Redis behavior are verified manually. Testcontainers would be the next step.
 
 ### Performance
 
@@ -188,17 +178,14 @@ Measured locally with `curl` (50 requests after a warm-up, MySQL and Redis in Do
 
 ## Deployment
 
-The demo is deployed on **Render** using the multi-stage `Dockerfile`:
+The app is container-ready: the multi-stage `Dockerfile` builds the jar with Maven and runs it on a Java 21 JRE image. It is not currently hosted anywhere. To deploy it on a platform such as Render:
 
 1. Create a MySQL 8 database on any provider that offers one (Render itself only offers PostgreSQL) and a Redis instance (for example Upstash).
-2. Create a Render web service from this repository (Docker runtime).
+2. Create a web service from this repository (Docker runtime).
 3. Set the environment variables from the [Configuration](#configuration) table, with `SPRING_PROFILES_ACTIVE=prod`.
 4. Deploy. Hibernate creates the tables on first start and `schema-mysql.sql` then applies the case-sensitive collations.
 
-**About free-tier hosting.** Render's free web services sleep after about 15 minutes of inactivity and take 30–90 seconds to wake. Options if this matters:
-- accept it for a portfolio demo (it is noted at the top of this README),
-- keep the service warm with an external pinger such as UptimeRobot or cron-job.org (free, but not an officially supported fix), or
-- move to a paid instance, which stays running.
+Free-tier web services usually sleep after a period of inactivity, so the first request after a pause can take a while to respond.
 
 ## Design Decisions
 
@@ -207,7 +194,7 @@ The demo is deployed on **Render** using the multi-stage `Dockerfile`:
 - **Cache-aside with explicit eviction** on delete and no caching of misses, so a link stops working immediately and a newly created code is never hidden.
 - **Stateless JWT authentication** with a short expiry. Rate limiting is applied only to link creation, which is the expensive write path.
 - **Binary collation on `short_code` and `long_url`** because Base62 codes and URL paths are case-sensitive.
-- **Client IP for rate limiting** is read from `CF-Connecting-IP` (set by Cloudflare, which sits in front of Render), then `X-Forwarded-For`, then the remote address.
+- **Client IP for rate limiting** is read from `CF-Connecting-IP` (set by Cloudflare), then `X-Forwarded-For`, then the remote address. Behind a proxy that does not set `CF-Connecting-IP`, the first `X-Forwarded-For` entry can be spoofed by a client.
 
 ## Known Limitations
 
@@ -216,7 +203,7 @@ The demo is deployed on **Render** using the multi-stage `Dockerfile`:
 - There is no email verification or password reset.
 - `spring.jpa.hibernate.ddl-auto=update` is convenient; a migration tool such as Flyway is the production-grade choice.
 - Duplicate detection (`findByLongUrlAndUser`) scans the `long_url` column without an index, which is fine for a small dataset but would need a hash column at scale.
-- Free-tier hosting causes the cold starts described above.
+- There is no CI pipeline yet; tests are run manually with `./mvnw test`.
 
 ## Future Enhancements
 
