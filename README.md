@@ -6,21 +6,6 @@ A URL shortening service built with **Java 21, Spring Boot 3, MySQL and Redis**.
 
 ---
 
-## Table of Contents
-- [Features](#features)
-- [Tech Stack](#tech-stack)
-- [Architecture](#architecture)
-- [API Reference](#api-reference)
-- [Running Locally](#running-locally)
-- [Configuration](#configuration)
-- [Testing](#testing)
-- [Deployment](#deployment)
-- [Design Decisions](#design-decisions)
-- [Known Limitations](#known-limitations)
-- [Future Enhancements](#future-enhancements)
-- [Project Structure](#project-structure)
-
----
 
 ## Features
 
